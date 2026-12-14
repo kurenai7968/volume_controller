@@ -43,32 +43,43 @@ AudioController::~AudioController()
     }
 }
 
+bool AudioController::fail(const std::string &error)
+{
+    last_error_ = error;
+    return false;
+}
+
 void AudioController::open_mixer()
 {
     if (snd_mixer_open(&mixerHandle_, 0))
     {
-        throw std::runtime_error("Failed to open mixer");
+        mixerHandle_ = nullptr;
+        fail("Failed to open mixer");
+        return;
     }
 
     if (snd_mixer_attach(mixerHandle_, cardName_.c_str()))
     {
         snd_mixer_close(mixerHandle_);
         mixerHandle_ = nullptr;
-        throw std::runtime_error("Failed to attach mixer to card: " + cardName_);
+        fail("Failed to attach mixer to card: " + cardName_);
+        return;
     }
 
     if (snd_mixer_selem_register(mixerHandle_, nullptr, nullptr))
     {
         snd_mixer_close(mixerHandle_);
         mixerHandle_ = nullptr;
-        throw std::runtime_error("Failed to register mixer elements");
+        fail("Failed to register mixer elements");
+        return;
     }
 
     if (snd_mixer_load(mixerHandle_))
     {
         snd_mixer_close(mixerHandle_);
         mixerHandle_ = nullptr;
-        throw std::runtime_error("Failed to load mixer controls");
+        fail("Failed to load mixer controls");
+        return;
     }
 
     master_element_ = find_playback_element();
@@ -76,7 +87,7 @@ void AudioController::open_mixer()
     {
         snd_mixer_close(mixerHandle_);
         mixerHandle_ = nullptr;
-        throw std::runtime_error("No playback mixer element found");
+        fail("No playback mixer element found");
     }
 }
 
@@ -84,17 +95,10 @@ snd_mixer_elem_t *AudioController::find_playback_element()
 {
     for (const char *name : kPlaybackElements)
     {
-        try
+        snd_mixer_elem_t *elem = get_mixer_element(name);
+        if (elem && snd_mixer_selem_has_playback_volume(elem))
         {
-            snd_mixer_elem_t *elem = get_mixer_element(name);
-            if (elem && snd_mixer_selem_has_playback_volume(elem))
-            {
-                return elem;
-            }
-        }
-        catch (const std::exception &)
-        {
-            continue;
+            return elem;
         }
     }
     return nullptr;
@@ -104,25 +108,24 @@ snd_mixer_elem_t *AudioController::get_mixer_element(const std::string &channel)
 {
     if (!mixerHandle_)
     {
-        throw std::runtime_error("Mixer not open");
+        return nullptr;
     }
     snd_mixer_selem_id_t *sid;
     snd_mixer_selem_id_alloca(&sid);
     snd_mixer_selem_id_set_name(sid, channel.c_str());
 
-    snd_mixer_elem_t *elem = snd_mixer_find_selem(mixerHandle_, sid);
-    if (!elem)
-    {
-        throw std::runtime_error("Unable to find mixer control: " + channel);
-    }
-    return elem;
+    return snd_mixer_find_selem(mixerHandle_, sid);
 }
 
-double AudioController::get_volume()
+bool AudioController::get_volume(double *volume)
 {
+    if (!volume)
+    {
+        return fail("No destination for the volume");
+    }
     if (!master_element_)
     {
-        throw std::runtime_error("Mixer or master element not initialized for get_volume");
+        return fail("Mixer or master element not initialized for get_volume");
     }
 
     snd_mixer_handle_events(mixerHandle_);
@@ -130,22 +133,26 @@ double AudioController::get_volume()
     long min, max;
     snd_mixer_selem_get_playback_volume_range(master_element_, &min, &max);
     if (max - min == 0)
-        return 0.0;
-
-    long volume;
-    if (snd_mixer_selem_get_playback_volume(master_element_, SND_MIXER_SCHN_FRONT_LEFT, &volume))
     {
-        throw std::runtime_error("Failed to get volume for playback channel");
+        *volume = 0.0;
+        return true;
     }
 
-    return (double)(volume - min) / (max - min);
+    long raw_volume;
+    if (snd_mixer_selem_get_playback_volume(master_element_, SND_MIXER_SCHN_FRONT_LEFT, &raw_volume))
+    {
+        return fail("Failed to get volume for playback channel");
+    }
+
+    *volume = (double)(raw_volume - min) / (max - min);
+    return true;
 }
 
-void AudioController::set_volume(double volume_percent)
+bool AudioController::set_volume(double volume_percent)
 {
     if (!master_element_)
     {
-        throw std::runtime_error("Mixer or master element not initialized for set_volume");
+        return fail("Mixer or master element not initialized for set_volume");
     }
 
     double volume_decimal = volume_percent;
@@ -166,57 +173,76 @@ void AudioController::set_volume(double volume_percent)
 
     if (snd_mixer_selem_set_playback_volume_all(master_element_, rawVolume))
     {
-        throw std::runtime_error("Failed to set volume for playback channel");
+        return fail("Failed to set volume for playback channel");
     }
+    return true;
 }
 
-bool AudioController::is_muted()
+bool AudioController::is_muted(bool *muted)
 {
+    if (!muted)
+    {
+        return fail("No destination for the mute state");
+    }
     if (!master_element_)
     {
-        throw std::runtime_error("Mixer or master element not initialized for is_muted");
+        return fail("Mixer or master element not initialized for is_muted");
     }
 
     if (!snd_mixer_selem_has_playback_switch(master_element_))
     {
-        return get_volume() == 0.0;
+        double volume = 0.0;
+        if (!get_volume(&volume))
+        {
+            return false;
+        }
+        *muted = volume == 0.0;
+        return true;
     }
 
     int mute_state;
     if (snd_mixer_selem_get_playback_switch(master_element_, SND_MIXER_SCHN_FRONT_LEFT, &mute_state))
     {
-        throw std::runtime_error("Failed to get mute state for playback channel");
+        return fail("Failed to get mute state for playback channel");
     }
 
-    return mute_state == 0;
+    *muted = mute_state == 0;
+    return true;
 }
 
-void AudioController::set_mute(bool mute)
+bool AudioController::set_mute(bool mute)
 {
     if (!master_element_)
     {
-        throw std::runtime_error("Mixer or master element not initialized for set_mute");
+        return fail("Mixer or master element not initialized for set_mute");
     }
 
     if (!snd_mixer_selem_has_playback_switch(master_element_))
     {
         if (mute)
         {
-            temp_mute_volume_ = get_volume();
-            set_volume(0.0);
+            double volume = 0.0;
+            if (!get_volume(&volume))
+            {
+                return false;
+            }
+            temp_mute_volume_ = volume;
+            return set_volume(0.0);
         }
-        else if (temp_mute_volume_ >= 0.0)
+        if (temp_mute_volume_ >= 0.0)
         {
-            set_volume(temp_mute_volume_);
+            const double restore = temp_mute_volume_;
             temp_mute_volume_ = -1.0;
+            return set_volume(restore);
         }
-        return;
+        return true;
     }
 
     if (snd_mixer_selem_set_playback_switch_all(master_element_, mute ? 0 : 1))
     {
-        throw std::runtime_error("Failed to set mute state for playback channel");
+        return fail("Failed to set mute state for playback channel");
     }
+    return true;
 }
 
 void AudioController::check_volume_and_notify()
@@ -226,7 +252,11 @@ void AudioController::check_volume_and_notify()
         return;
     }
 
-    double volume = get_volume();
+    double volume = 0.0;
+    if (!get_volume(&volume))
+    {
+        return;
+    }
 
     if (last_known_volume_ != volume)
     {
@@ -244,10 +274,19 @@ gpointer AudioController::volume_listener_thread_func_static(gpointer data)
 
 void AudioController::volume_listener_loop()
 {
-    last_known_volume_ = get_volume();
-    if (fetch_initial_volume && volume_change_callback_)
+    if (!mixerHandle_)
     {
-        volume_change_callback_(last_known_volume_, callback_user_data_);
+        return;
+    }
+
+    double initial_volume = 0.0;
+    if (get_volume(&initial_volume))
+    {
+        last_known_volume_ = initial_volume;
+        if (fetch_initial_volume && volume_change_callback_)
+        {
+            volume_change_callback_(last_known_volume_, callback_user_data_);
+        }
     }
 
     int descriptor_count = snd_mixer_poll_descriptors_count(mixerHandle_);
@@ -295,6 +334,11 @@ bool AudioController::start_listening_for_volume_changes(VolumeChangeCallback ca
         return true;
     }
 
+    if (!mixerHandle_)
+    {
+        return fail("No mixer to listen to for volume changes");
+    }
+
     volume_change_callback_ = callback;
     callback_user_data_ = user_data;
     listening_for_volume_changes_.store(true);
@@ -307,7 +351,7 @@ bool AudioController::start_listening_for_volume_changes(VolumeChangeCallback ca
         if (error)
             g_error_free(error);
         listening_for_volume_changes_.store(false);
-        return false;
+        return fail("Failed to start the volume listener thread");
     }
 
     return true;

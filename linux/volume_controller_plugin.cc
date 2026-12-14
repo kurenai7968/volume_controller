@@ -151,7 +151,10 @@ static FlMethodErrorResponse *event_listen_cb(FlEventChannel *channel, FlValue *
 
   if (!self->audioController->start_listening_for_volume_changes(on_volume_changed_callback, self))
   {
-    return FL_METHOD_ERROR_RESPONSE(fl_method_error_response_new("AudioError", "Failed to start volume listener.", nullptr));
+    // A missing mixer is not an error for the subscription itself: the stream
+    // stays silent, and get/set calls carry the reason to the app.
+    g_message("Not listening for system volume changes: %s",
+              self->audioController->last_error().c_str());
   }
 
   return NULL;
@@ -173,14 +176,13 @@ static FlMethodErrorResponse *event_cancel_cb(FlEventChannel *channel, FlValue *
 
 static void volume_controller_plugin_init(VolumeControllerPlugin *self)
 {
-  try
+  // AudioController reports mixer failures through ready()/last_error() and
+  // never throws: an exception here would unwind into GLib's C code and abort.
+  self->audioController = new AudioController();
+  if (!self->audioController->ready())
   {
-    self->audioController = new AudioController();
-  }
-  catch (const std::exception &e)
-  {
-    g_critical("Failed to create AudioController: %s", e.what());
-    self->audioController = nullptr;
+    g_warning("System volume control is unavailable: %s",
+              self->audioController->last_error().c_str());
   }
 }
 
