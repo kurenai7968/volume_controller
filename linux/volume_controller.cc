@@ -2,60 +2,56 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+namespace
+{
+    FlMethodResponse *unavailable(AudioController *controller)
+    {
+        return FL_METHOD_RESPONSE(fl_method_error_response_new(
+            "AudioUnavailable", controller->last_error().c_str(), nullptr));
+    }
+}
+
 FlMethodResponse *get_volume(AudioController *controller)
 {
-    try
+    double volume = 0.0;
+    if (!controller->get_volume(&volume))
     {
-        double volume = controller->get_volume();
-        g_autoptr(FlValue) result = fl_value_new_float(volume);
-        return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+        return unavailable(controller);
     }
-    catch (const std::exception &e)
-    {
-        return FL_METHOD_RESPONSE(fl_method_error_response_new("Error", e.what(), NULL));
-    }
+    g_autoptr(FlValue) result = fl_value_new_float(volume);
+    return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
 }
 
 FlMethodResponse *set_volume(AudioController *controller, double volume)
 {
-    try
+    if (volume < 0.0 || volume > 1.0)
     {
-        if (volume < 0.0 || volume > 1.0)
-        {
-            return FL_METHOD_RESPONSE(fl_method_error_response_new("InvalidArgument", "Volume must be between 0 and 1", NULL));
-        }
-        controller->set_volume(volume);
-        return FL_METHOD_RESPONSE(fl_method_success_response_new(NULL));
+        return FL_METHOD_RESPONSE(fl_method_error_response_new(
+            "InvalidArgument", "Volume must be between 0 and 1", nullptr));
     }
-    catch (const std::exception &e)
+    if (!controller->set_volume(volume))
     {
-        return FL_METHOD_RESPONSE(fl_method_error_response_new("Error", e.what(), NULL));
+        return unavailable(controller);
     }
+    return FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
 }
 
 FlMethodResponse *is_muted(AudioController *controller)
 {
-    try
+    bool muted = false;
+    if (!controller->is_muted(&muted))
     {
-        bool muted = controller->is_muted();
-        g_autoptr(FlValue) result = fl_value_new_bool(muted);
-        return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+        return unavailable(controller);
     }
-    catch (const std::exception &e)
-    {
-        return FL_METHOD_RESPONSE(fl_method_error_response_new("Error", e.what(), NULL));
-    }
+    g_autoptr(FlValue) result = fl_value_new_bool(muted);
+    return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
 }
 
 FlMethodResponse *set_mute(AudioController *controller, bool mute)
 {
-    try
+    if (!controller->set_mute(mute))
     {
-        controller->set_mute(mute);
-        return FL_METHOD_RESPONSE(fl_method_success_response_new(NULL));
+        return unavailable(controller);
     }
-    catch (const std::exception &e)
-    {
-        return FL_METHOD_RESPONSE(fl_method_error_response_new("Error", e.what(), NULL));
-    }
+    return FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
 }

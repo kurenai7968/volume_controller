@@ -20,10 +20,16 @@ public:
 
     using VolumeChangeCallback = std::function<void(double volume, gpointer user_data)>;
 
-    double get_volume();
-    void set_volume(double volume);
-    bool is_muted();
-    void set_mute(bool mute);
+    // Failures are reported through the return value and last_error(): an
+    // exception thrown here would unwind through GLib's C instance init and
+    // abort the process before Flutter ever runs.
+    bool get_volume(double *volume);
+    bool set_volume(double volume);
+    bool is_muted(bool *muted);
+    bool set_mute(bool mute);
+
+    bool ready() const { return master_element_ != nullptr; }
+    const std::string &last_error() const { return last_error_; }
 
     bool start_listening_for_volume_changes(VolumeChangeCallback callback, gpointer user_data);
     void stop_listening_for_volume_changes();
@@ -41,7 +47,9 @@ private:
     snd_mixer_elem_t *master_element_ = nullptr;
     std::atomic<bool> listening_for_volume_changes_{false};
     double temp_mute_volume_ = -1.0;
+    std::string last_error_;
 
+    bool fail(const std::string &error);
     void open_mixer();
     snd_mixer_elem_t *find_playback_element();
     snd_mixer_elem_t *get_mixer_element(const std::string &channel) const;
