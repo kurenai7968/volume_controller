@@ -1,3 +1,9 @@
+## 3.7.2
+
+* Linux: Do not throw when no ALSA mixer is available, so the app can start
+  and volume calls return an error instead of aborting
+  ([#61](https://github.com/kurenai7968/volume_controller/pull/61))
+
 ## 3.7.1
 
 * Reuse the volume EventChannel stream and await `removeListener` so
