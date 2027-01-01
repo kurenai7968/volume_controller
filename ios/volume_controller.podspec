@@ -13,7 +13,10 @@ A Flutter plugin to control and observe system volume on Android, iOS, macOS, Wi
   s.license          = { :file => '../LICENSE' }
   s.author           = { 'kurenai7968' => 'email@example.com' }
   s.source           = { :path => '.' }
-  s.source_files = 'volume_controller/Sources/volume_controller/**/*'
+  s.source_files = 'volume_controller/Sources/volume_controller/**/*.swift'
+  # PrivacyInfo.xcprivacy cannot be compiled: ship it as a bundle, the only form
+  # in which the system reads it.
+  s.resource_bundles = { 'volume_controller_privacy' => ['volume_controller/Sources/volume_controller/PrivacyInfo.xcprivacy'] }
   s.dependency 'Flutter'
   s.platform = :ios, '12.0'
 
